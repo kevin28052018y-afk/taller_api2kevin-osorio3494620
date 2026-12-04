@@ -1,12 +1,20 @@
+import logging
+from datetime import timezone as dt_timezone
 from functools import wraps
 
 import requests
 from django.conf import settings
 from django.contrib import messages
+from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.html import format_html
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST
+
+logger = logging.getLogger(__name__)
 
 ROLES = {"usuario": "Usuario", "administrador": "Administrador"}
 
@@ -19,6 +27,20 @@ def llamar_api(metodo, ruta, token=None, **kwargs):
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     return requests.request(
         metodo, f"{settings.API_URL}{ruta}", headers=headers, timeout=TIMEOUT, **kwargs
+    )
+
+
+def mensaje_sin_conexion(error):
+    """
+    Registra el fallo en los logs (Vercel/Render) con la URL usada y devuelve
+    un texto para el usuario. La URL solo se muestra en pantalla en modo DEBUG.
+    """
+    logger.warning("No se pudo conectar con la API (%s): %s", settings.API_URL, error)
+    if settings.DEBUG:
+        return f"No se pudo conectar con la API en {settings.API_URL}. ¿Está corriendo uvicorn?"
+    return (
+        "No se pudo conectar con la API. Si el servicio estaba dormido, "
+        "espera un minuto e inténtalo de nuevo."
     )
 
 
@@ -72,8 +94,8 @@ def login_view(request):
         password = request.POST.get("password", "")
         try:
             r = llamar_api("post", "/usuarios/login", json={"email": email, "password": password})
-        except requests.RequestException:
-            messages.error(request, "No se pudo conectar con la API. ¿Está corriendo uvicorn?")
+        except requests.RequestException as error:
+            messages.error(request, mensaje_sin_conexion(error))
             return render(request, "store/login.html", {"email": email, "next": siguiente})
 
         if r.status_code == 200:
@@ -81,6 +103,7 @@ def login_view(request):
             request.session.cycle_key()  # nueva sesión al autenticarse
             request.session["token"] = datos["access_token"]
             request.session["usuario"] = {
+                "id": datos["usuario"].get("_id"),
                 "username": datos["usuario"]["username"],
                 "email": datos["usuario"]["email"],
                 "full_name": datos["usuario"].get("full_name"),
@@ -123,8 +146,8 @@ def registro(request):
             payload["full_name"] = None
         try:
             r = llamar_api("post", "/usuarios/", json=payload)
-        except requests.RequestException:
-            messages.error(request, "No se pudo conectar con la API. ¿Está corriendo uvicorn?")
+        except requests.RequestException as error:
+            messages.error(request, mensaje_sin_conexion(error))
             return render(request, "store/registro.html", {"form": form, "roles": ROLES})
 
         if r.status_code == 201:
@@ -165,7 +188,8 @@ def catalogo(request):
         r = llamar_api("get", "/productos/")
         r.raise_for_status()
         productos = r.json()
-    except (requests.RequestException, ValueError):
+    except (requests.RequestException, ValueError) as error:
+        logger.warning("Fallo al cargar el catálogo desde %s: %s", settings.API_URL, error)
         messages.error(request, "No se pudo cargar el catálogo desde la API.")
         return render(request, "store/catalogo.html", {"productos": [], "categorias": []})
 
@@ -206,12 +230,18 @@ def pedido(request, producto_id):
         # OJO: ajusta la ruta y el JSON a lo que espere tu API FastAPI
         r = llamar_api("post", "/pedidos/", token=token,
                        json={"producto_id": producto_id, "cantidad": cantidad})
-    except requests.RequestException:
-        messages.error(request, "No se pudo conectar con la API.")
+    except requests.RequestException as error:
+        messages.error(request, mensaje_sin_conexion(error))
         return redirect("catalogo")
 
     if r.status_code in (200, 201):
-        messages.success(request, "¡Pedido realizado!")
+        messages.success(
+            request,
+            format_html(
+                '¡Pedido realizado! <a href="{}" class="alert-link">Ver mis pedidos</a>',
+                reverse("mis_pedidos"),
+            ),
+        )
     elif r.status_code == 401:
         request.session.flush()
         messages.warning(request, "Tu sesión expiró. Inicia sesión de nuevo.")
@@ -219,3 +249,92 @@ def pedido(request, producto_id):
     else:
         messages.error(request, detalle_error(r, "No se pudo crear el pedido."))
     return redirect("catalogo")
+
+
+def _fecha_local(texto):
+    """Convierte la fecha ISO que devuelve la API (UTC) a la hora local de Django."""
+    fecha = parse_datetime(texto) if texto else None
+    if fecha is None:
+        return None
+    if timezone.is_naive(fecha):  # Mongo devuelve las fechas sin zona horaria (UTC)
+        fecha = timezone.make_aware(fecha, dt_timezone.utc)
+    return timezone.localtime(fecha)
+
+
+@require_GET
+@login_requerido
+def mis_pedidos(request):
+    """Lista los pedidos del usuario con sesión iniciada, del más reciente al más antiguo."""
+    token = request.session["token"]
+    mi_id = (request.session.get("usuario") or {}).get("id")
+    # Para un administrador la API devuelve todos los pedidos: se pide solo los suyos.
+    params = {"usuario_id": mi_id} if mi_id else None
+
+    try:
+        r = llamar_api("get", "/pedidos/", token=token, params=params)
+    except requests.RequestException as error:
+        messages.error(request, mensaje_sin_conexion(error))
+        return render(request, "store/pedidos.html", {"pedidos": []})
+
+    if r.status_code == 401:
+        request.session.flush()
+        messages.warning(request, "Tu sesión expiró. Inicia sesión de nuevo.")
+        return redirect("login")
+    if r.status_code != 200:
+        messages.error(request, detalle_error(r, "No se pudieron cargar tus pedidos."))
+        return render(request, "store/pedidos.html", {"pedidos": []})
+
+    try:
+        datos = r.json()
+    except ValueError:
+        messages.error(request, "La API devolvió una respuesta inesperada.")
+        return render(request, "store/pedidos.html", {"pedidos": []})
+
+    if mi_id:
+        datos = [p for p in datos if p.get("usuario_id") == mi_id]
+
+    pedidos = [
+        {
+            **p,
+            "id": p.get("_id"),
+            "codigo": (p.get("_id") or "")[-6:].upper(),
+            "fecha": _fecha_local(p.get("created_at")),
+        }
+        for p in datos
+    ]
+    return render(request, "store/pedidos.html", {"pedidos": pedidos})
+
+
+@require_GET
+def estado_api(request):
+    """
+    Diagnóstico del despliegue: indica si la API configurada en API_URL responde.
+    Útil cuando aparece «no se encuentra el link de la API».
+    """
+    resultado = {"api_url": settings.API_URL}
+    try:
+        r = llamar_api("get", "/health")
+    except requests.RequestException as error:
+        logger.warning("Diagnóstico: sin respuesta de %s: %s", settings.API_URL, error)
+        resultado.update(
+            ok=False,
+            detalle="Sin respuesta: el servicio está apagado o dormido, o la URL de API_URL es incorrecta.",
+        )
+        return JsonResponse(resultado, status=503)
+
+    resultado["status_code"] = r.status_code
+    if r.status_code == 404:
+        resultado.update(
+            ok=False,
+            detalle="La URL respondió 404: el servicio no existe o cambió de nombre. Revisa API_URL.",
+        )
+        return JsonResponse(resultado, status=502)
+
+    try:
+        resultado["respuesta"] = r.json()
+    except ValueError:
+        resultado["respuesta"] = None
+    resultado["ok"] = r.status_code == 200
+    if not resultado["ok"]:
+        resultado["detalle"] = "La API responde pero MongoDB Atlas no: revisa MONGODB_URL y el acceso de red en Atlas."
+    return JsonResponse(resultado, status=200 if resultado["ok"] else 502)

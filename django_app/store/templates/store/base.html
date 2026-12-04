@@ -35,6 +35,7 @@
     <a class="navbar-brand" href="{% url 'catalogo' %}">⚽ Sport Zone</a>
     <div class="ms-auto d-flex align-items-center gap-2">
       {% if request.session.usuario %}
+        <a class="btn btn-sm btn-outline-light" href="{% url 'mis_pedidos' %}">🧾 Mis pedidos</a>
         <span class="text-light small">
           Hola, {{ request.session.usuario.full_name|default:request.session.usuario.username }}
           <span class="badge text-bg-info">{{ request.session.usuario.rol|default:"usuario"|capfirst }}</span>

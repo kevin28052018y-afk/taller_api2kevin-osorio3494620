@@ -1,0 +1,64 @@
+{% extends "store/base.html" %}
+{% block title %}Mis pedidos · Sport Zone{% endblock %}
+{% block content %}
+
+<style>
+  .pedido-card { border: 0; border-top: 3px solid var(--sport-green); }
+  .pedido-card.cancelado { border-top-color: #adb5bd; }
+  .pedido-card.cancelado .card-body { opacity: .65; }
+  .precio { font-family: 'Oswald', sans-serif; color: var(--sport-navy); }
+</style>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+  <h2 class="mb-0">🧾 Mis pedidos</h2>
+  <a class="btn btn-primary" href="{% url 'catalogo' %}">Seguir comprando</a>
+</div>
+
+{% for p in pedidos %}
+  <div class="card pedido-card shadow-sm mb-3 {% if not p.activo %}cancelado{% endif %}">
+    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+      <div>
+        <strong>Pedido #{{ p.codigo }}</strong>
+        {% if p.fecha %}<span class="text-muted small ms-2">{{ p.fecha|date:"d/m/Y H:i" }}</span>{% endif %}
+      </div>
+      {% if p.activo %}
+        <span class="badge text-bg-success">Activo</span>
+      {% else %}
+        <span class="badge text-bg-secondary">Cancelado</span>
+      {% endif %}
+    </div>
+    <div class="card-body">
+      <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0">
+          <thead>
+            <tr>
+              <th>Producto</th>
+              <th class="text-end">Cant.</th>
+              <th class="text-end">Precio</th>
+              <th class="text-end">Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in p.items %}
+              <tr>
+                <td>{{ item.nombre }}</td>
+                <td class="text-end">{{ item.cantidad }}</td>
+                <td class="text-end">${{ item.precio_unitario|floatformat:"-2" }}</td>
+                <td class="text-end">${{ item.subtotal|floatformat:"-2" }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card-footer bg-white text-end">
+      Total: <strong class="fs-5 precio">${{ p.total|floatformat:"-2" }}</strong>
+    </div>
+  </div>
+{% empty %}
+  <div class="alert alert-info mb-0">
+    Aún no tienes pedidos. <a href="{% url 'catalogo' %}" class="alert-link">Ve al catálogo</a> y haz el primero.
+  </div>
+{% endfor %}
+
+{% endblock %}

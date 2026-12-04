@@ -16,20 +16,34 @@
   <div id="lista"></div>
 
   <script>
-    const API = "http://127.0.0.1:8000";
+    // Por defecto usa la API local. Para probar la de Render, abre la página con
+    // ?api=https://TU-API.onrender.com al final de la dirección.
+    const API = (new URLSearchParams(location.search).get("api") || "http://127.0.0.1:8000").replace(/\/+$/, "");
 
     async function cargar() {
       const estado = document.getElementById("estado");
+      const lista = document.getElementById("lista");
       try {
         const h = await (await fetch(`${API}/health`)).json();
-        estado.textContent = `API: ${h.api} | MongoDB: ${h.mongodb}`;
+        estado.textContent = `API (${API}): ${h.api} | MongoDB: ${h.mongodb}`;
 
         const productos = await (await fetch(`${API}/productos/`)).json();
-        document.getElementById("lista").innerHTML = productos.length
-          ? productos.map(p => `<div class="card"><b>${p.nombre}</b><br>$${p.precio} · stock: ${p.stock}</div>`).join("")
-          : "<p>No hay productos todavía.</p>";
+        lista.replaceChildren();
+        if (!productos.length) {
+          lista.textContent = "No hay productos todavía.";
+          return;
+        }
+        for (const p of productos) {
+          // textContent evita que un nombre con HTML se ejecute en la página
+          const tarjeta = document.createElement("div");
+          tarjeta.className = "card";
+          const nombre = document.createElement("b");
+          nombre.textContent = p.nombre;
+          tarjeta.append(nombre, document.createElement("br"), `$${p.precio} · stock: ${p.stock}`);
+          lista.append(tarjeta);
+        }
       } catch (e) {
-        estado.textContent = "No se pudo conectar con el backend. ¿Está corriendo uvicorn?";
+        estado.textContent = `No se pudo conectar con la API en ${API}. Si es la de Render, puede estar dormida: espera un minuto y recarga.`;
       }
     }
     cargar();

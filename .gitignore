@@ -1,12 +1,22 @@
-.venv/
-venv/
-__pycache__/
-*.pyc
+# --- Secretos ---
 .env
+.env.*
+!.env.example
+# --- Entornos virtuales ---
+.venv/
+# --- Python ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+# --- Django ---
+*.sqlite3
+staticfiles/
+media/
+# --- Despliegue ---
+.vercel/
+
+# --- Editores, sistema y logs ---
 .vscode/
 .idea/
 .DS_Store
-.venv/
-.venv-django/
-__pycache__/
-db.sqlite3
+*.log

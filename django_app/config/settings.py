@@ -1,5 +1,5 @@
 """
-Settings del proyecto (versión para Render).
+Settings del proyecto (Django en Vercel o Render; la API FastAPI corre en Render).
 """
 
 import os
@@ -88,7 +88,10 @@ STORAGES = {
 }
 
 # --- Conexión con la API FastAPI y sesiones ---
-# En Render define API_URL con la URL de tu API, ej: https://mi-api.onrender.com
+# Define API_URL (Vercel > Settings > Environment Variables) con la URL REAL de tu API
+# en Render, ej: https://mi-api.onrender.com. Si el servicio se renombra o se elimina,
+# el valor por defecto de abajo deja de existir y aparece «no se encuentra la API».
+# Comprueba la conexión abriendo /estado/ en tu sitio Django.
 API_URL = os.environ.get("API_URL", "https://taller-api2kevin-osorio3494620-1.onrender.com").rstrip("/")
 
 # La sesión (donde se guarda el JWT) dura lo mismo que el token: 1 hora
